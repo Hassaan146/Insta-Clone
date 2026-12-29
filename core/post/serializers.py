@@ -1,31 +1,30 @@
-from .models import *
-from rest_framework.serializers import ModelSerializer
 from rest_framework import serializers
 
-class CommentSerializer(ModelSerializer):
-    liked_by = serializers.SlugRelatedField(
-        many=True,
-        read_only=True,
-        slug_field='username'
-    )
+from .models import Comments, Post
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    user = serializers.CharField(source='user.username', read_only=True)
+
     class Meta:
         model = Comments
-        fields = '__all__'
+        fields = ['id', 'user', 'text', 'created_at']
 
 
-class PostSerializer(ModelSerializer):
-    comments = CommentSerializer(many=True, read_only=True)
+class PostSerializer(serializers.ModelSerializer):
     user = serializers.CharField(source='user.username', read_only=True)
-    liked_by = serializers.SlugRelatedField(
-        many=True,
-        read_only=True,
-        slug_field='username'
-    )
+    likes_count = serializers.IntegerField(read_only=True, default=0)
+    comments_count = serializers.IntegerField(read_only=True, default=0)
+    liked_by_me = serializers.BooleanField(read_only=True, default=False)
+
     class Meta:
         model = Post
-        fields = '__all__'
+        fields = ['id', 'user', 'description', 'image', 'created_at',
+                  'likes_count', 'comments_count', 'liked_by_me']
 
-class FeedSerializer(ModelSerializer):
-    class Meta:
-        model = Feed
-        fields = '__all__'
+    def validate(self, data):
+        def value(name):
+            return data.get(name, getattr(self.instance, name, None))
+        if not value('image') and not (value('description') or '').strip():
+            raise serializers.ValidationError('A post needs an image or a description.')
+        return data

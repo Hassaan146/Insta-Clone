@@ -1,53 +1,81 @@
-from django.shortcuts import render
-from .serializers import *
-from .models import *
-from rest_framework.views import APIView
+from django.db.models import Count, Exists, OuterRef, Q
+from rest_framework import generics, permissions, status
+from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
-# Create your views here.
+from rest_framework.views import APIView
 
-class PostAPI(APIView):
-    def post(self,request):
-        serializer = PostSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save(user=request.user)
-            return Response({'msg' : serializer.data})
-        return Response({'msg' : serializer.errors})
-    def get(self,request,id):
-        if id:
-            posts = Post.objects.filter(id=id)
-            serializer = PostSerializer(posts)
-            return Response({'posts' : serializer.data})
-        else:
-            posts = Post.objects.filter(user=request.user).order_by('-created_at')
-            serializer = PostSerializer(posts,many=True)
-            return Response({'posts' : serializer.data})
-    def delete(self,request,id):
-        posts = Post.objects.filter(id=id)
-        if posts.exists():
-                posts.delete()
-                return Response({'msg' : 'Post deleted successfully'})
-        return Response({'msg' : "Invalid Id"})
+from core.permissions import IsOwnerOrReadOnly
 
-class CommentAPI(APIView):
-    def post(self,request):
-        serializer = CommentSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save(user=request.user)
-            return Response({'msg' : serializer.data})
-        return Response({'msg' : serializer.errors})
-    def get(self,request,post_id):
-            comments = Comments.objects.filter(post_id=post_id).order_by('created_at')
-            serializer = CommentSerializer(data=comments)
-            return Response({'comments' : serializer.data})
-    def delete(self,request,id):
-        if id:
-            comments = Comments.objects.filter(id=id)
-            if comments.exists():
-                comments.delete()
-                return Response({'msg' : "Comment deleted "})
-            return Response({'msg' : "Invalid Id"})
-class FeedAPI(APIView):
-     def get(self,request,id):
-        feeds = Feed.objects.filter(user=request.user).order_by('-id')
-        serializer = FeedSerializer(feeds, many=True)
-        return Response(serializer.data)
+from .models import Comments, Post
+from .serializers import CommentSerializer, PostSerializer
+
+
+def posts_for(user):
+    """Posts with their counts, in one query however many posts there are."""
+    liked = Post.liked_by.through.objects.filter(post_id=OuterRef('pk'), user_id=user.id)
+    return Post.objects.select_related('user').annotate(
+        likes_count=Count('liked_by', distinct=True),
+        comments_count=Count('comments', distinct=True),
+        liked_by_me=Exists(liked),
+    ).order_by('-created_at', '-id')
+
+
+class PostListAPI(generics.ListCreateAPIView):
+    """Your own posts, newest first."""
+    serializer_class = PostSerializer
+
+    def get_queryset(self):
+        return posts_for(self.request.user).filter(user=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+
+class PostDetailAPI(generics.RetrieveUpdateDestroyAPIView):
+    serializer_class = PostSerializer
+    permission_classes = [permissions.IsAuthenticated, IsOwnerOrReadOnly]
+    lookup_url_kwarg = 'id'
+
+    def get_queryset(self):
+        return posts_for(self.request.user)
+
+
+class LikeAPI(APIView):
+    """POST to like, DELETE to unlike. Repeating either is harmless."""
+
+    def post(self, request, id):
+        get_object_or_404(Post, id=id).liked_by.add(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def delete(self, request, id):
+        get_object_or_404(Post, id=id).liked_by.remove(request.user)
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class CommentListAPI(generics.ListCreateAPIView):
+    serializer_class = CommentSerializer
+
+    def get_queryset(self):
+        post = get_object_or_404(Post, id=self.kwargs['id'])
+        return post.comments.select_related('user').order_by('created_at', 'id')
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user, post=get_object_or_404(Post, id=self.kwargs['id']))
+
+
+class CommentAPI(generics.DestroyAPIView):
+    """A comment can be deleted by its writer or by the owner of the post."""
+    lookup_url_kwarg = 'id'
+
+    def get_queryset(self):
+        return Comments.objects.filter(Q(user=self.request.user) | Q(post__user=self.request.user))
+
+
+class FeedAPI(generics.ListAPIView):
+    """Posts from the people you follow, newest first."""
+    serializer_class = PostSerializer
+
+    def get_queryset(self):
+        return posts_for(self.request.user).filter(
+            id__in=self.request.user.feed.values('posts_id')
+        )

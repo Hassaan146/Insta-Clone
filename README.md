@@ -1,43 +1,82 @@
 # Insta Clone
 
-An Instagram-style social backend built with **Django REST Framework**, with **real-time chat over Django Channels** and **Celery** for background tasks.
+The backend of an Instagram-style app: accounts, posts, a follower feed, 24-hour stories, and live group chat.
 
-## Features
+Built with **Django REST Framework**, **Django Channels** (WebSockets), **Celery**, and **Redis**. It is an API only, with no web page.
 
-- **Profiles** — one-to-one with the auth user: bio, display picture, and follower/following relationships (`ManyToMany`)
-- **Direct messages** — user-to-user messages with timestamps
-- **Group chats** — named groups with an image, description, member list, an admin, and shared message history
-- **Real-time delivery** — WebSocket consumers (`chat_message/consumers.py` + `routing.py`) running through the ASGI stack
-- **REST API** — DRF serializers and views expose accounts and chat as JSON endpoints
-- **Background processing** — Celery wired in via `core/celery.py`
+## What it does
 
-## Project layout
+| Part | Details |
+| --- | --- |
+| Accounts | Register, log in, log out with JWT. Refresh tokens rotate, and logging out cancels them. Sign-in is limited to 10 tries a minute |
+| Posts | Text or image, likes, comments. Only the owner can edit or delete |
+| Feed | Filled when someone you follow posts, so opening it takes 2 queries however many posts it holds |
+| Stories | Visible to followers for 24 hours. An hourly Celery task deletes old ones and their images |
+| Messages | Direct messages by API, group chat live over WebSockets with saved history |
 
-```
-core/
-  account/       # Profile model, serializers, API views
-  chat_message/  # Message + Group models, WebSocket consumers, routing, API
-  core/          # settings, urls, asgi (Channels), celery app
-```
+## Run it
 
-## Tech stack
-
-- **Django + Django REST Framework**
-- **Django Channels** (ASGI) for WebSockets
-- **Celery** for async tasks (requires a broker such as Redis)
-- **SQLite** for storage, media uploads for profile pictures and group images
-
-## Running locally
+Needs Python 3.10 or newer. SQLite is used unless you set `DATABASE_URL`.
 
 ```bash
-pip install django djangorestframework channels celery redis pillow
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env
 cd core
 python manage.py migrate
 python manage.py runserver
 ```
 
-For real-time chat and background tasks, also run Redis and a Celery worker:
+Story cleanup also needs Redis. Set `REDIS_URL=redis://localhost:6379/0` in `.env`, then run:
 
 ```bash
-celery -A core worker -l info
+celery -A core worker --beat -l info
 ```
+
+## API
+
+Send `Authorization: Bearer <access token>` with every request except register, login, and refresh. Lists come in pages of 20.
+
+| Address | Methods | Use |
+| --- | --- | --- |
+| `/account/register/` `/account/login/` | POST | Get `access` and `refresh` tokens |
+| `/account/token/refresh/` `/account/logout/` | POST | Renew or cancel a token |
+| `/account/profile/` | GET, PATCH | Your profile |
+| `/account/profile/<id>/` | GET | Someone's profile |
+| `/account/users/<username>/follow/` | POST, DELETE | Follow, unfollow |
+| `/posts/feed/` | GET | Posts from people you follow |
+| `/posts/post/` `/posts/post/<id>/` | GET, POST, PATCH, DELETE | Posts |
+| `/posts/post/<id>/like/` | POST, DELETE | Like, unlike |
+| `/posts/post/<id>/comments/` | GET, POST | Comments |
+| `/posts/comments/<id>/` | DELETE | Delete a comment |
+| `/story/stories/` `/story/stories/<id>/` | GET, POST, DELETE | Stories |
+| `/story/stories/<id>/like/` | POST, DELETE | Like a story |
+| `/messages/messages/user/<username>/` | GET, POST | Direct messages |
+| `/messages/messages/<id>/` | GET, PATCH, DELETE | A message you sent |
+| `/messages/groups/` `/messages/groups/<id>/` | GET, POST, PATCH, DELETE | Groups |
+| `/messages/groups/<id>/messages/` `/leave/` | GET, POST | History, leave |
+
+### Live chat
+
+```js
+const chat = new WebSocket(`ws://localhost:8000/ws/chat/${groupId}`, ['jwt', accessToken]);
+chat.onmessage = (event) => console.log(JSON.parse(event.data));
+chat.onopen = () => chat.send(JSON.stringify({ message: 'Hello' }));
+```
+
+The token travels as a subprotocol, so it stays out of access logs. The server closes the connection with `4401` if you are not signed in and `4403` if you are not in the group.
+
+## Tests
+
+```bash
+cd core && DEBUG=true python manage.py test
+```
+
+39 tests cover permissions, feed queries, story expiry, WebSocket sign-in, and upgrading old data. GitHub Actions runs them on PostgreSQL 16 and Redis 7, and checks that a real Celery worker runs the cleanup task.
+
+## Limits
+
+- The feed starts with posts made after you follow someone.
+- A very popular account writes one feed row per follower for each post. That is fine at this size, not at Instagram's.
+- An open chat connection stays signed in until it closes, even after its token expires.
+- Uploaded images are kept on local disk.

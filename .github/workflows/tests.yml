@@ -1,0 +1,47 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DEBUG: "true"
+      DATABASE_URL: postgres://postgres@localhost:5432/postgres
+      REDIS_URL: redis://localhost:6379/0
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r ../requirements.txt
+      - run: python manage.py makemigrations --check --dry-run
+      - name: Tests on PostgreSQL and Redis
+        run: python manage.py test
+      - name: A Celery worker picks up the cleanup task
+        run: |
+          python manage.py migrate -v 0
+          celery -A core worker -l info > worker.log 2>&1 &
+          celery -A core call story.tasks.delete_expired_stories
+          for i in $(seq 1 30); do grep -q "delete_expired_stories.*succeeded" worker.log && exit 0; sleep 1; done
+          cat worker.log; exit 1
