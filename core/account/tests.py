@@ -1,5 +1,7 @@
 from core.testing import PASSWORD, ApiTestCase
 
+from .models import Profile
+
 NEW = {'username': 'zoe', 'password': PASSWORD}
 
 
@@ -11,6 +13,7 @@ class SignInTests(ApiTestCase):
         response = self.client.post('/account/register/', NEW)
         self.assertEqual(response.status_code, 201)
         self.assertNotIn('password', response.data['user'])
+        self.assertTrue(Profile.objects.filter(user__username='zoe').exists())
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
         self.assertEqual(self.client.get('/account/profile/').data['user'], 'zoe')
 
@@ -36,7 +39,8 @@ class SignInTests(ApiTestCase):
     def test_logout_needs_your_own_valid_token(self):
         refresh = self.login().data['refresh']
         self.assertEqual(self.as_ben.post('/account/logout/', {'refresh': refresh}).status_code, 400)
-        self.assertEqual(self.as_ben.post('/account/logout/', {}).status_code, 400)
+        for body in ({}, [], {'refresh': None}):
+            self.assertEqual(self.as_ben.post('/account/logout/', body, format='json').status_code, 400)
 
     def test_everything_else_needs_a_token(self):
         for url in ('/account/profile/', '/posts/feed/', '/posts/post/', '/story/stories/', '/messages/groups/'):

@@ -3,6 +3,7 @@ from channels.layers import get_channel_layer
 from django.contrib.auth.models import User
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404
 from rest_framework import generics, permissions, status
 from rest_framework.generics import get_object_or_404
 from rest_framework.permissions import SAFE_METHODS, BasePermission
@@ -73,24 +74,41 @@ class GroupAPI(generics.RetrieveUpdateDestroyAPIView):
     def get_queryset(self):
         return Group.objects.filter(members=self.request.user)
 
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        # Locked first, so the admin check and the change see the same, current group.
+        get_object_or_404(Group.objects.select_for_update(), id=kwargs['id'])
+        return super().update(request, *args, **kwargs)
+
     def perform_update(self, serializer):
         before = set(serializer.instance.members.values_list('id', flat=True))
-        with transaction.atomic():
-            group = serializer.save()
-            group.members.add(self.request.user)
-        disconnect_members(group.id, before - set(group.members.values_list('id', flat=True)))
+        group = serializer.save()
+        group.members.add(self.request.user)
+        removed = before - set(group.members.values_list('id', flat=True))
+        transaction.on_commit(lambda: disconnect_members(group.id, removed))
+
+    def perform_destroy(self, instance):
+        group_id, members = instance.id, list(instance.members.values_list('id', flat=True))
+        instance.delete()
+        disconnect_members(group_id, members)
 
 
 class LeaveGroupAPI(APIView):
+    """The admin role passes to a remaining member. A group nobody is in is deleted."""
+
     def post(self, request, id):
-        group = get_object_or_404(Group, id=id, members=request.user)
         with transaction.atomic():
+            group = get_object_or_404(Group.objects.select_for_update(), id=id)
+            if not group.members.filter(id=request.user.id).exists():
+                raise Http404
             group.members.remove(request.user)
-            if group.admin_id == request.user.id:
-                # Hand the group to someone who is still in it.
-                group.admin = group.members.order_by('id').first()
+            heir = group.members.order_by('id').first()
+            if heir is None:
+                group.delete()
+            elif group.admin_id == request.user.id:
+                group.admin = heir
                 group.save(update_fields=['admin'])
-        disconnect_members(group.id, [request.user.id])
+        disconnect_members(id, [request.user.id])
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

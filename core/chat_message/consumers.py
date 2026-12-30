@@ -1,11 +1,16 @@
+import time
+from collections import deque
+
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from django.db import transaction
 
 from .models import Group
 from .serializers import MessageSerializer
 
 NOT_SIGNED_IN = 4401
 NOT_A_MEMBER = 4403
+MAX_MESSAGES, PER_SECONDS = 10, 10
 
 
 def room_name(group_id):
@@ -19,6 +24,7 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
 
     async def connect(self):
         self.user = self.scope['user']
+        self.sent_at = deque(maxlen=MAX_MESSAGES)
         self.group_id = self.scope['url_route']['kwargs']['group_id']
         # Accept first: a browser only sees the reason for a refusal on an accepted connection.
         await self.accept(subprotocol='jwt' if 'jwt' in self.scope.get('subprotocols', []) else None)
@@ -42,10 +48,14 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
     async def receive_json(self, content, **kwargs):
         if not self.joined:
             return
-        if not await self.is_member():
-            return await self.close(code=NOT_A_MEMBER)
+        now = time.monotonic()
+        if len(self.sent_at) == MAX_MESSAGES and now - self.sent_at[0] < PER_SECONDS:
+            return await self.send_json({'error': 'You are sending messages too fast.'})
+        self.sent_at.append(now)
         text = content.get('message') if isinstance(content, dict) else None
         message, errors = await self.save_message(text)
+        if message is None and errors is None:
+            return await self.close(code=NOT_A_MEMBER)
         if errors:
             return await self.send_json({'error': errors})
         await self.channel_layer.group_send(
@@ -53,6 +63,9 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         )
 
     async def chat_message(self, event):
+        # Checked on every delivery, so a missed removal event can never leak messages.
+        if not await self.is_member():
+            return await self.close(code=NOT_A_MEMBER)
         await self.send_json({'message': event['message']})
 
     async def member_removed(self, event):
@@ -68,6 +81,14 @@ class ChatConsumer(AsyncJsonWebsocketConsumer):
         serializer = MessageSerializer(data={'msg': text})
         if not serializer.is_valid():
             return None, serializer.errors['msg']
+        with transaction.atomic():
+            # The lock makes this wait for a removal that is in progress, and the other way round.
+            group = Group.objects.select_for_update().filter(id=self.group_id).first()
+            if group is None or not group.members.filter(id=self.user.id).exists():
+                return None, None
+            return self.store(serializer), None
+
+    def store(self, serializer):
         # The sender is always the signed-in user, never a value from the client.
         serializer.save(sender=self.user, group_id=self.group_id)
-        return dict(serializer.data), None
+        return dict(serializer.data)

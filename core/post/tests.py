@@ -67,6 +67,11 @@ class FeedTests(ApiTestCase):
         self.assertEqual(self.feed(), [])
         self.assertFalse(Feed.objects.exists())
 
+    def test_a_feed_row_left_after_unfollowing_is_not_shown(self):
+        post = Post.objects.create(user=self.ana, description='late')
+        Feed.objects.create(user=self.ben, posts=post)
+        self.assertEqual(self.feed(), [])
+
     def test_feed_uses_two_queries_for_any_number_of_posts(self):
         self.ana.profile.followers.add(self.ben)
         for n in range(15):

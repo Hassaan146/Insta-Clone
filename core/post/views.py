@@ -1,3 +1,4 @@
+from django.db import transaction
 from django.db.models import Count, Exists, OuterRef, Q
 from rest_framework import generics, permissions, status
 from rest_framework.generics import get_object_or_404
@@ -27,6 +28,7 @@ class PostListAPI(generics.ListCreateAPIView):
     def get_queryset(self):
         return posts_for(self.request.user).filter(user=self.request.user)
 
+    @transaction.atomic  # the post and its feed rows are saved together
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
 
@@ -77,5 +79,7 @@ class FeedAPI(generics.ListAPIView):
 
     def get_queryset(self):
         return posts_for(self.request.user).filter(
-            id__in=self.request.user.feed.values('posts_id')
+            id__in=self.request.user.feed.values('posts_id'),
+            # Also checked here, in case a post was being shared while you unfollowed.
+            user__in=self.request.user.user_followers.values('user_id'),
         )

@@ -27,11 +27,12 @@ load_dotenv(BASE_DIR.parent / '.env')
 # Everything secret or environment-specific comes from environment variables. See .env.example.
 DEBUG = os.environ.get('DEBUG', 'false').lower() == 'true'
 SECRET_KEY = os.environ.get('SECRET_KEY', '')
-if not SECRET_KEY:
-    if not DEBUG:
-        raise ImproperlyConfigured('Set SECRET_KEY, or DEBUG=true for local development.')
-    SECRET_KEY = 'local-development-only-key-0123456789'
 ALLOWED_HOSTS = [h for h in os.environ.get('ALLOWED_HOSTS', '').split(',') if h]
+if not SECRET_KEY:
+    # The fallback is public, so it is allowed only where Django answers to localhost alone.
+    if not DEBUG or ALLOWED_HOSTS:
+        raise ImproperlyConfigured('Set SECRET_KEY. Only DEBUG=true without ALLOWED_HOSTS works without it.')
+    SECRET_KEY = 'local-development-only-key-0123456789'
 REDIS_URL = os.environ.get('REDIS_URL', '')
 
 # Application definition

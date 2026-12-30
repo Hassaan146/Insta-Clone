@@ -1,6 +1,8 @@
 from django.contrib.auth.models import User
 from django.db import models
 from django.db.models import Q
+from django.db.models.signals import post_delete
+from django.dispatch import receiver as on_signal
 
 from core.validators import validate_image_size
 
@@ -17,6 +19,11 @@ class Group(models.Model):
 
     def __str__(self):
         return self.name
+
+
+@on_signal(post_delete, sender=Group)
+def delete_group_image(sender, instance, **kwargs):
+    instance.image.delete(save=False)
 
 
 class Message(models.Model):

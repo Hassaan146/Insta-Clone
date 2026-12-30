@@ -65,6 +65,13 @@ class GroupTests(ApiTestCase):
         self.assertEqual(self.as_ben.get(self.url).data['admin'], 'ben')
 
 
+    def test_group_is_deleted_when_the_last_member_leaves(self):
+        self.as_ana.post(self.url + 'leave/')
+        self.assertEqual(self.as_eve.post(self.url + 'leave/').status_code, 404)
+        self.as_ben.post(self.url + 'leave/')
+        self.assertFalse(Group.objects.exists())
+
+
 class LiveChatTests(TransactionTestCase):
     def setUp(self):
         self.ana, self.ben, self.eve = map(make_user, ('ana', 'ben', 'eve'))
@@ -132,3 +139,38 @@ class LiveChatTests(TransactionTestCase):
 
         await sync_to_async(remove_ben)()
         self.assertEqual((await ben.receive_output())['code'], 4403)
+
+    async def test_removal_without_an_event_still_stops_the_chat(self):
+        ana, ben = await self.join(self.ana), await self.join(self.ben)
+        await self.group.members.aremove(self.ben)
+        await ben.send_json_to({'message': 'Still here?'})
+        self.assertEqual((await ben.receive_output())['code'], 4403)
+        self.assertEqual(await Message.objects.acount(), 0)
+        await ana.disconnect()
+
+    async def test_removed_member_receives_nothing(self):
+        ana, ben = await self.join(self.ana), await self.join(self.ben)
+        await self.group.members.aremove(self.ben)
+        await ana.send_json_to({'message': 'Secret'})
+        self.assertEqual((await ben.receive_output())['code'], 4403)
+        await ana.disconnect()
+
+    async def test_deleting_the_group_closes_the_chat(self):
+        ben = await self.join(self.ben)
+
+        def delete_group():
+            client = APIClient()
+            client.force_authenticate(self.ana)
+            return client.delete(f'/messages/groups/{self.group.id}/').status_code
+
+        self.assertEqual(await sync_to_async(delete_group)(), 204)
+        self.assertEqual((await ben.receive_output())['code'], 4403)
+
+    async def test_sending_too_fast_is_refused(self):
+        ana = await self.join(self.ana)
+        for _ in range(11):
+            await ana.send_json_to({'message': 'Hi'})
+        replies = [await ana.receive_json_from() for _ in range(11)]
+        self.assertEqual(sum('error' in r for r in replies), 1)
+        self.assertEqual(await Message.objects.acount(), 10)
+        await ana.disconnect()

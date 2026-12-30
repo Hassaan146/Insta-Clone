@@ -64,7 +64,7 @@ chat.onmessage = (event) => console.log(JSON.parse(event.data));
 chat.onopen = () => chat.send(JSON.stringify({ message: 'Hello' }));
 ```
 
-The token travels as a subprotocol, so it stays out of access logs. The server closes the connection with `4401` if you are not signed in and `4403` if you are not in the group.
+The token travels as a subprotocol, so it stays out of access logs. The server closes the connection with `4401` if you are not signed in and `4403` if you are not in the group. Each connection can send 10 messages in 10 seconds.
 
 ## Tests
 
@@ -72,11 +72,14 @@ The token travels as a subprotocol, so it stays out of access logs. The server c
 cd core && DEBUG=true python manage.py test
 ```
 
-39 tests cover permissions, feed queries, story expiry, WebSocket sign-in, and upgrading old data. GitHub Actions runs them on PostgreSQL 16 and Redis 7, and checks that a real Celery worker runs the cleanup task.
+45 tests cover permissions, feed queries, story expiry, WebSocket sign-in, and upgrading old data. GitHub Actions runs them on PostgreSQL 16 and Redis 7, and checks that a real Celery worker runs the cleanup task.
 
 ## Limits
 
 - The feed starts with posts made after you follow someone.
 - A very popular account writes one feed row per follower for each post. That is fine at this size, not at Instagram's.
 - An open chat connection stays signed in until it closes, even after its token expires.
-- Uploaded images are kept on local disk.
+- Logging out cancels the refresh token. The short access token still works until it expires, at most 5 minutes.
+- With `REDIS_URL` set, signing in needs Redis to be up, because the attempt limit is counted there.
+- Uploaded images are kept on local disk. Limit the request size in the web server in front of the app.
+- Stop the old version before upgrading from the first release: its tables change.

@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.db import transaction
 from rest_framework import generics, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import get_object_or_404
@@ -24,7 +25,8 @@ class RegisterAPI(APIView):
     def post(self, request):
         serializer = UserRegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        refresh = RefreshToken.for_user(serializer.save())
+        with transaction.atomic():
+            refresh = RefreshToken.for_user(serializer.save())
         return Response(
             {'user': serializer.data, 'access': str(refresh.access_token), 'refresh': str(refresh)},
             status=status.HTTP_201_CREATED,
@@ -40,8 +42,8 @@ class LoginAPI(TokenObtainPairView):
 class LogoutAPI(APIView):
     def post(self, request):
         try:
-            token = RefreshToken(request.data.get('refresh'))
-        except TokenError:
+            token = RefreshToken(request.data['refresh'])
+        except (TokenError, KeyError, TypeError):
             raise ValidationError({'refresh': ['This token is not valid.']})
         if str(token.get('user_id')) != str(request.user.id):
             raise ValidationError({'refresh': ['This token is not valid.']})

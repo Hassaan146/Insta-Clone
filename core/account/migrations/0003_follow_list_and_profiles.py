@@ -1,7 +1,5 @@
 from django.conf import settings
-from django.db import migrations, models
-
-import core.validators
+from django.db import migrations
 
 
 def keep_follows_and_add_profiles(apps, schema_editor):
@@ -17,9 +15,6 @@ def keep_follows_and_add_profiles(apps, schema_editor):
 
 class Migration(migrations.Migration):
 
-    # PostgreSQL cannot change a table in the same transaction that just updated its rows.
-    atomic = False
-
     dependencies = [
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
         ('account', '0002_alter_profile_bio_alter_profile_dp'),
@@ -27,11 +22,4 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RunPython(keep_follows_and_add_profiles, migrations.RunPython.noop),
-        migrations.RemoveField(model_name='profile', name='following'),
-        migrations.AlterField(
-            model_name='profile',
-            name='dp',
-            field=models.ImageField(blank=True, null=True, upload_to='images/',
-                                    validators=[core.validators.validate_image_size]),
-        ),
     ]
