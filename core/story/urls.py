@@ -1,7 +1,9 @@
 from django.urls import path
-from .views import StoryAPI
+
+from .views import StoryDetailAPI, StoryLikeAPI, StoryListAPI
 
 urlpatterns = [
-    path('stories/', StoryAPI.as_view(), name='story-list-create'),
-    path('stories/<int:id>/', StoryAPI.as_view(), name='story-detail'),
+    path('stories/', StoryListAPI.as_view(), name='stories'),
+    path('stories/<int:id>/', StoryDetailAPI.as_view(), name='story'),
+    path('stories/<int:id>/like/', StoryLikeAPI.as_view(), name='story_like'),
 ]

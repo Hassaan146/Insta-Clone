@@ -1,3 +1,6 @@
 from django.contrib import admin
 
-# Register your models here.
+from .models import Group
+
+# Messages are private, so they are left out of the admin on purpose.
+admin.site.register(Group)

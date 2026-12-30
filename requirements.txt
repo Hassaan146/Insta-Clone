@@ -1,0 +1,12 @@
+Django>=5.2,<6.1
+djangorestframework>=3.16
+djangorestframework-simplejwt>=5.5
+channels>=4.2
+channels-redis>=4.2
+daphne>=4.1
+celery>=5.5
+redis>=5.2
+dj-database-url>=3.0
+psycopg[binary]>=3.2
+python-dotenv>=1.0
+Pillow>=11
